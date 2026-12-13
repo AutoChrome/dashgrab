@@ -1,0 +1,16 @@
+# Probe output contains the dash cam's Wi-Fi password, serial and MAC address
+captures/
+*_report.txt
+__pycache__/
+
+# Android build output and machine-specific settings
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+
+# Release signing secrets (never commit)
+android/keystore.properties
+*.jks

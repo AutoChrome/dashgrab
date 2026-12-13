@@ -1,0 +1,76 @@
+# Every push to main that changes the app: run the tests, build a signed APK,
+# tag it v1.<build> and publish it as a GitHub release. The app checks for
+# the latest release when it opens and offers to install it.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # needed to count commits for the version number
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android SDK platform
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+
+      - name: Work out version
+        id: ver
+        run: |
+          n=$(git rev-list --count HEAD)
+          echo "code=$((n + 10))" >> "$GITHUB_OUTPUT"
+          echo "name=1.$n" >> "$GITHUB_OUTPUT"
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DASHGRAB_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::DASHGRAB_KEYSTORE_BASE64 secret is missing; releases must be signed with the same key"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Test and build
+        working-directory: android
+        env:
+          DASHGRAB_KEYSTORE: ${{ runner.temp }}/release.jks
+          DASHGRAB_KEYSTORE_PASSWORD: ${{ secrets.DASHGRAB_KEYSTORE_PASSWORD }}
+          DASHGRAB_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          DASHGRAB_VERSION_NAME: ${{ steps.ver.outputs.name }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.name }}
+        run: |
+          apk="DashGrab-$VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          git log -1 --pretty=%B > notes.txt
+          gh release create "v$VERSION" "$apk" \
+            --title "DashGrab $VERSION" \
+            --notes-file notes.txt \
+            --target "$GITHUB_SHA"

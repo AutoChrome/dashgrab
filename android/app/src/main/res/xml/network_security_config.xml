@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dash cam only speaks plain HTTP; allow that for the camera's address only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">193.168.0.1</domain>
+    </domain-config>
+</network-security-config>
