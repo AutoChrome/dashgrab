@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,8 @@ fun RouteSection(drive: Drive, snackbar: SnackbarHostState, onPlay: (clip: Int, 
     var error by remember(drive.id) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val status by app.dashgrab.CamConnection.status.collectAsState()
+    val online = status == app.dashgrab.CamConnection.Status.CONNECTED
 
     LaunchedEffect(drive.id) {
         try {
@@ -65,6 +68,7 @@ fun RouteSection(drive: Drive, snackbar: SnackbarHostState, onPlay: (clip: Int, 
                 when {
                     error != null -> error!!
                     r == null -> "Loading route…"
+                    r.points.size < 2 && !online -> "No saved GPS for this drive yet: connect to the camera once to fetch it"
                     r.points.size < 2 -> "No GPS for this drive"
                     else -> "%.1f miles · top %.0f mph · %.0f mph average moving"
                         .format(r.miles, r.maxMph, r.movingMph)

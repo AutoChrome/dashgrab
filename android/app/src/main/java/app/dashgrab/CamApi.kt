@@ -40,6 +40,9 @@ object CamApi {
         }
     }
 
+    /** A command's raw reply, for storing on the phone. */
+    suspend fun raw(name: String): String = cmd(name)
+
     suspend fun ping(): Boolean = runCatching {
         Parse.data(cmd("API_GetRearCamConnectInfo", 3000)) != null
     }.getOrDefault(false)

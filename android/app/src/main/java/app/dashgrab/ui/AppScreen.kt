@@ -76,6 +76,14 @@ fun AppScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val savedAt by vm.savedAt.collectAsState()
+    val gpsSync by app.dashgrab.GpsRepo.syncing.collectAsState()
+    val online = status == CamConnection.Status.CONNECTED
+
+    /** Playing and downloading need the camera; say so rather than failing. */
+    fun needCamera(what: String, action: () -> Unit) {
+        if (online) action() else scope.launch { snackbar.showSnackbar("Connect to the dash cam to $what") }
+    }
 
     fun queue(requests: List<DownloadRequest>) {
         val n = Downloads.enqueue(context, requests)
@@ -121,8 +129,8 @@ fun AppScreen(vm: AppViewModel) {
             snackbar = snackbar,
             onToggleCam = vm::toggleCam,
             onBack = { openDriveId = null },
-            onQueue = { getting = it },
-            onPlay = { clip, ms -> playlist = openDrive.playlist(clip, ms) },
+            onQueue = { needCamera("download clips") { getting = it } },
+            onPlay = { clip, ms -> needCamera("play the video") { playlist = openDrive.playlist(clip, ms) } },
         )
         return
     }
@@ -149,6 +157,7 @@ fun AppScreen(vm: AppViewModel) {
                 onWifi = { context.startActivity(Intent(Settings.Panel.ACTION_WIFI)) },
                 onRetry = { CamConnection.check(); vm.refresh() },
             )
+            OfflineNote(online, savedAt, gpsSync)
             PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Drives") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Events") })
@@ -179,15 +188,15 @@ fun AppScreen(vm: AppViewModel) {
                         done = done,
                         speed = speed,
                         onOpen = { openDriveId = it.id },
-                        onQueue = { getting = it.clips(cams) },
-                        onPlay = { playlist = it.playlist() },
+                        onQueue = { d -> needCamera("download clips") { getting = d.clips(cams) } },
+                        onPlay = { d -> needCamera("play the video") { playlist = d.playlist() } },
                     )
                     else -> EventsGrid(
                         events = library.events,
                         cams = cams,
                         done = done,
-                        onPlay = { playlist = it.playlist() },
-                        onQueue = { queue(vm.requestsForEvent(it, cams)) },
+                        onPlay = { e -> needCamera("play the video") { playlist = e.playlist() } },
+                        onQueue = { e -> needCamera("download clips") { queue(vm.requestsForEvent(e, cams)) } },
                     )
                 }
             }
@@ -270,4 +279,24 @@ private fun UpdateBanner() {
             }
         }
     }
+}
+
+/** Explains the saved list when away from the camera, and shows the GPS sync. */
+@Composable
+private fun OfflineNote(online: Boolean, savedAt: java.time.Instant?, gpsSync: Pair<Int, Int>?) {
+    val text = when {
+        gpsSync != null -> "Saving GPS for offline maps… ${gpsSync.first + 1} of ${gpsSync.second}"
+        !online && savedAt != null -> {
+            val at = java.time.LocalDateTime.ofInstant(savedAt, java.time.ZoneId.systemDefault())
+            "Showing drives saved ${app.dashgrab.Fmt.dayHm(at)}. Maps work from saved GPS; " +
+                "playing and downloading need the camera."
+        }
+        else -> return
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }

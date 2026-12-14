@@ -24,10 +24,26 @@ class AppViewModel : ViewModel() {
     private val _cams = MutableStateFlow(setOf(Cam.FRONT, Cam.REAR))
     val cams: StateFlow<Set<Cam>> = _cams
 
+    /** When the list on screen was saved, if it came from the phone rather than the camera. */
+    private val _savedAt = MutableStateFlow<java.time.Instant?>(null)
+    val savedAt: StateFlow<java.time.Instant?> = _savedAt
+
+    /** Whether this session has read the camera yet. */
+    private var fresh = false
+
     init {
         viewModelScope.launch {
+            // Show the last saved list straight away, until the camera answers.
+            LibraryStore.load()?.let { (raws, at) ->
+                if (!fresh) {
+                    _library.value = withContext(Dispatchers.Default) { LibraryStore.build(raws) }
+                    _savedAt.value = at
+                }
+            }
+        }
+        viewModelScope.launch {
             CamConnection.status.collect {
-                if (it == CamConnection.Status.CONNECTED && _library.value.drives.isEmpty()) refresh()
+                if (it == CamConnection.Status.CONNECTED && !fresh) refresh()
             }
         }
     }
@@ -43,14 +59,13 @@ class AppViewModel : ViewModel() {
             _loading.value = true
             _error.value = null
             try {
-                // One request at a time: the camera is a small device.
-                val front = CamApi.loopClips(Cam.FRONT)
-                val rear = CamApi.loopClips(Cam.REAR)
-                val evFront = CamApi.events(Cam.FRONT)
-                val evRear = CamApi.events(Cam.REAR)
-                _library.value = withContext(Dispatchers.Default) {
-                    Library(Grouping.drives(front, rear), Grouping.events(evFront, evRear))
-                }
+                val raws = LibraryStore.fetch()
+                _library.value = withContext(Dispatchers.Default) { LibraryStore.build(raws) }
+                _savedAt.value = null
+                fresh = true
+                LibraryStore.save(raws)
+                // Fetch GPS for every drive now, so maps work away from the car.
+                GpsRepo.prefetchAll()
             } catch (e: Exception) {
                 _error.value = "Couldn't read the camera's recordings: ${e.message ?: e}"
                 CamConnection.check()
