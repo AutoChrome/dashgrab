@@ -79,27 +79,41 @@ def probe_commands():
         save(c + ".json", body)
         log(f"\n-- {c}: HTTP {st}, {len(body)} bytes")
         log("      " + show(body))
-        # Pull out anything that looks like a file name for step 1b.
-        found_files += re.findall(rb'"([^"]+\.(?:git|gpx|gsn|nmea|txt|log|gps|dat|bin))"', body)
-    return list(dict.fromkeys(f.decode() for f in found_files))
+        # The reply is JSON with the real JSON inside a string: parse it properly.
+        try:
+            data = json.loads(json.loads(body)["data"])
+            found_files += [f["name"] for f in data.get("file", []) if "name" in f]
+        except (ValueError, KeyError, TypeError):
+            pass
+    return list(dict.fromkeys(found_files))
 
 
 def probe_listed(files):
     if not files:
         return
-    log("\n== 1b. Files named in those replies (first 3)")
-    for name in files[:3]:
-        st, h, body = get("/" + name.lstrip("/"), limit=2_000_000)
-        save(name, body)
-        log(f"\n-- /{name}: HTTP {st}, type={h.get('Content-Type')}, {len(body)} bytes")
-        describe(body)
+    # Newest two of each kind: single-minute .gpx files and 8-minute .git archives.
+    picks = [n for n in files if n.endswith(".gpx")][:2] + [n for n in files if n.endswith(".git")][:2]
+    log(f"\n== 1b. Sample GPS files ({len(files)} listed)")
+    for name in picks:
+        for path in (f"/{name}", f"/gps/{name}", f"/GPS/{name}", f"/sd/gps/{name}"):
+            st, h, body = get(path, limit=4_000_000)
+            log(f"\n-- {path}: HTTP {st}, type={h.get('Content-Type')}, {len(body)} bytes")
+            if st == 200 and body and b'"errcode"' not in body[:20]:
+                save(name, body)
+                describe(body)
+                break
 
 
 def describe(body):
     if not body:
         return
     if body[:2] == b"\x1f\x8b":
-        log("      gzip-compressed")
+        import gzip
+        log("      gzip-compressed; contents:")
+        try:
+            return describe(gzip.decompress(body))
+        except OSError as e:
+            log(f"      (couldn't decompress: {e})")
     elif len(body) > 262 and body[257:262] == b"ustar":
         log("      tar archive; members: " + ", ".join(tar_names(body)[:10]))
     nm = NMEA.findall(body)

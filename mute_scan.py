@@ -137,8 +137,108 @@ def audio_track(moov):
             sizes = [fixed] * count
         else:
             sizes = list(struct.unpack(f">{count}I", moov[stsz[0] + 12:stsz[0] + 12 + 4 * count]))
-        return timescale, durs, sizes
+        return timescale, durs, sizes, (s, e)
     return None
+
+
+def _desc(buf, p):
+    """Reads an MPEG-4 descriptor header: returns (tag, payload start, length)."""
+    tag = buf[p]
+    p += 1
+    ln = 0
+    for _ in range(4):
+        b = buf[p]
+        p += 1
+        ln = (ln << 7) | (b & 0x7F)
+        if not b & 0x80:
+            break
+    return tag, p, ln
+
+
+def audio_layout(moov, s, e):
+    """Where each audio frame lives in the file, plus the AAC config for decoding."""
+    stbl = ["mdia", "minf", "stbl"]
+    stsc = child(moov, s, e, stbl + ["stsc"])
+    stco = child(moov, s, e, stbl + ["stco"])
+    co64 = child(moov, s, e, stbl + ["co64"])
+    stsd = child(moov, s, e, stbl + ["stsd"])
+    if stco:
+        n = struct.unpack(">I", moov[stco[0] + 4:stco[0] + 8])[0]
+        offsets = list(struct.unpack(f">{n}I", moov[stco[0] + 8:stco[0] + 8 + 4 * n]))
+    else:
+        n = struct.unpack(">I", moov[co64[0] + 4:co64[0] + 8])[0]
+        offsets = list(struct.unpack(f">{n}Q", moov[co64[0] + 8:co64[0] + 8 + 8 * n]))
+    m = struct.unpack(">I", moov[stsc[0] + 4:stsc[0] + 8])[0]
+    runs = [struct.unpack(">III", moov[stsc[0] + 8 + 12 * k:stsc[0] + 20 + 12 * k]) for k in range(m)]
+    per_chunk = []
+    for ci in range(1, len(offsets) + 1):
+        per_chunk.append(max((r for r in runs if r[0] <= ci), key=lambda r: r[0])[1])
+    # AudioSpecificConfig from esds: ES_Descriptor > DecoderConfig > DecoderSpecificInfo
+    i = moov.find(b"esds", stsd[0], stsd[1])
+    p = i + 8  # skip type + version/flags
+    _, p, _ = _desc(moov, p)          # 0x03 ES_Descriptor
+    flags = moov[p + 2]
+    p += 3
+    if flags & 0x80:
+        p += 2
+    if flags & 0x40:
+        p += 1 + moov[p]
+    if flags & 0x20:
+        p += 2
+    _, p, _ = _desc(moov, p)          # 0x04 DecoderConfigDescriptor
+    p += 13
+    _, p, ln = _desc(moov, p)         # 0x05 DecoderSpecificInfo
+    asc = moov[p:p + ln]
+    return offsets, per_chunk, asc
+
+
+def adts_header(asc, length):
+    profile = (asc[0] >> 3) - 1
+    freq = ((asc[0] & 7) << 1) | (asc[1] >> 7)
+    ch = (asc[1] >> 3) & 0xF
+    L = length + 7
+    return bytes([
+        0xFF, 0xF1,
+        ((profile & 3) << 6) | ((freq & 0xF) << 2) | ((ch >> 2) & 1),
+        ((ch & 3) << 6) | ((L >> 11) & 3),
+        (L >> 3) & 0xFF,
+        ((L & 7) << 5) | 0x1F,
+        0xFC,
+    ])
+
+
+def decoded_loudness(src, moov, trak, sizes):
+    """Fetches only the audio frames, decodes them with ffmpeg, returns dBFS per second."""
+    import array
+    import math
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        return None, "ffmpeg not found, so only frame sizes were checked"
+    offsets, per_chunk, asc = audio_layout(moov, *trak)
+    out = bytearray()
+    k = 0
+    for off, n in zip(offsets, per_chunk):
+        chunk_sizes = sizes[k:k + n]
+        k += n
+        data, _ = src.read(off, sum(chunk_sizes))
+        p = 0
+        for sz in chunk_sizes:
+            out += adts_header(asc, sz) + data[p:p + sz]
+            p += sz
+    rate = 8000
+    pcm = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "aac", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", str(rate), "pipe:1"],
+        input=bytes(out), capture_output=True,
+    ).stdout
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) // 2 * 2])
+    db = []
+    for i in range(0, len(samples) - rate // 2, rate):
+        sec = samples[i:i + rate]
+        rms = math.sqrt(sum(x * x for x in sec) / len(sec)) if sec else 0
+        db.append(20 * math.log10(rms / 32768) if rms > 0 else -120.0)
+    return db, None
 
 
 def analyse(name, src):
@@ -150,7 +250,7 @@ def analyse(name, src):
     if tr is None:
         log(f"{name}: NO AUDIO TRACK (mic was muted for the whole clip?)  [fetched {src.fetched/1e3:.0f} KB]")
         return
-    timescale, durs, sizes = tr
+    timescale, durs, sizes, trak = tr
     # Per-second average audio frame size.
     per_sec = {}
     t = 0
@@ -180,7 +280,30 @@ def analyse(name, src):
     # Compact per-second sparkline so we can eyeball it.
     bars = " .:-=+*#%@"
     line = "".join(bars[min(9, int(avg[s] / max(typical, 1) * 5))] for s in sorted(avg))
-    log(f"    per-second loudness: |{line}|")
+    log(f"    frame sizes per second: |{line}|")
+
+    # Frame sizes can't show silence if the encoder pads to a fixed bitrate,
+    # so decode the actual audio and measure it.
+    db, why = decoded_loudness(src, moov, trak, sizes)
+    if db is None:
+        log(f"    ({why})")
+        return
+    shades = " .:-=+*#%@"
+    spark = "".join(shades[max(0, min(9, int((d + 90) / 8)))] for d in db)
+    log(f"    decoded loudness (dBFS, -90 blank .. -18 @): |{spark}|  "
+        f"[{src.fetched/1e6:.1f} MB fetched in total]")
+    quiet = [i for i, d in enumerate(db) if d < -60]
+    qruns, start = [], None
+    for i in range(len(db) + 1):
+        if i in quiet and start is None:
+            start = i
+        if i not in quiet and start is not None:
+            qruns.append((start, i - 1))
+            start = None
+    for a, b in qruns:
+        log(f"    SILENT {a // 60}:{a % 60:02d} - {b // 60}:{b % 60:02d}  ({b - a + 1}s, "
+            f"min {min(db[a:b + 1]):.0f} dBFS)")
+    log(f"    loudest {max(db):.0f} dBFS, quietest {min(db):.0f} dBFS, median {sorted(db)[len(db) // 2]:.0f} dBFS")
 
 
 def main():
