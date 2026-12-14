@@ -205,8 +205,15 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--file" not in sys.argv:
+        sys.path.insert(0, HERE)
+        from camcheck import ensure_camera
+        ensure_camera()
     try:
         main()
+    except Exception:  # noqa: BLE001
+        import traceback
+        log("\n[Crashed]\n" + traceback.format_exc())
     finally:
         REPORT.close()
         print(f"\nReport saved to: {os.path.join(HERE, 'mute_report.txt')}")

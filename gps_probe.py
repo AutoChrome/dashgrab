@@ -210,6 +210,9 @@ def describe_nmea(data, where="box"):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, HERE)
+    from camcheck import ensure_camera
+    ensure_camera()
     try:
         listed = probe_commands()
         probe_listed(listed)
