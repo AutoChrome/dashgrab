@@ -25,12 +25,16 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import kotlin.math.hypot
+
+/** Seconds of driving per coloured piece of the route. */
+private const val PIECE = 5
 
 /** Free OpenStreetMap-based map style, no account or key needed. */
 private const val STYLE = "https://tiles.openfreemap.org/styles/liberty"
@@ -83,15 +87,22 @@ fun RouteMap(route: Route, modifier: Modifier = Modifier, onPick: (TrackPoint) -
             map.setStyle(Style.Builder().fromUri(STYLE)) { style ->
                 val pts = route.points
                 if (pts.isEmpty()) return@setStyle
-                // One short line per second of driving, so each can take its speed's colour.
-                val pieces = pts.zipWithNext().map { (a, b) ->
-                    Feature.fromGeometry(
-                        LineString.fromLngLats(listOf(Point.fromLngLat(a.lon, a.lat), Point.fromLngLat(b.lon, b.lat)))
-                    ).apply { addNumberProperty("mph", (a.mph + b.mph) / 2) }
+                // Simplification drops lines shorter than its tolerance, which at
+                // whole-drive zoom is every short piece: so turn it off.
+                val exact = GeoJsonOptions().withTolerance(0f)
+                // The white outline is one continuous line...
+                val whole = LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })
+                style.addSource(GeoJsonSource("route-all", Feature.fromGeometry(whole), exact))
+                // ...and the colour comes from 5-second pieces, each taking its average speed.
+                val pieces = pts.indices.step(PIECE).mapNotNull { i ->
+                    val run = pts.subList(i, minOf(i + PIECE + 1, pts.size))
+                    if (run.size < 2) return@mapNotNull null
+                    Feature.fromGeometry(LineString.fromLngLats(run.map { Point.fromLngLat(it.lon, it.lat) }))
+                        .apply { addNumberProperty("mph", run.map { it.mph }.average()) }
                 }
-                style.addSource(GeoJsonSource("route", FeatureCollection.fromFeatures(pieces)))
+                style.addSource(GeoJsonSource("route", FeatureCollection.fromFeatures(pieces), exact))
                 style.addLayer(
-                    LineLayer("route-casing", "route").withProperties(
+                    LineLayer("route-casing", "route-all").withProperties(
                         PropertyFactory.lineColor(Color.WHITE),
                         PropertyFactory.lineWidth(8f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
