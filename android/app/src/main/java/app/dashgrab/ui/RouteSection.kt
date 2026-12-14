@@ -68,16 +68,17 @@ fun RouteSection(drive: Drive, snackbar: SnackbarHostState, onPlay: (clip: Int, 
                 when {
                     error != null -> error!!
                     r == null -> "Loading route…"
-                    r.points.size < 2 && !online -> "No saved GPS for this drive yet: connect to the camera once to fetch it"
-                    r.points.size < 2 -> "No GPS for this drive"
+                    r.points.isEmpty() && !online -> "No saved GPS for this drive yet: connect to the camera once to fetch it"
+                    r.points.isEmpty() -> "No GPS for this drive"
+                    r.isParked -> "Parked: the car didn't move during this recording"
                     else -> "%.1f miles · top %.0f mph · %.0f mph average moving"
                         .format(r.miles, r.maxMph, r.movingMph)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f),
             )
-            if (r != null && r.points.size >= 2) {
-                TextButton(onClick = {
+            if (r != null && r.points.isNotEmpty()) {
+                if (!r.isParked && r.points.size >= 2) TextButton(onClick = {
                     scope.launch {
                         val stamp = drive.start.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm"))
                         val msg = runCatching {
@@ -95,12 +96,12 @@ fun RouteSection(drive: Drive, snackbar: SnackbarHostState, onPlay: (clip: Int, 
                 Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator(Modifier.size(24.dp)) }
 
-            r != null && r.points.size >= 2 && shown && !app.dashgrab.Net.mapsReady -> Text(
+            r != null && r.points.isNotEmpty() && shown && !app.dashgrab.Net.mapsReady -> Text(
                 "The map couldn't start on this phone, but you can still export the route.",
                 style = MaterialTheme.typography.bodySmall,
             )
 
-            r != null && r.points.size >= 2 && shown -> {
+            r != null && r.points.isNotEmpty() && shown -> {
                 RouteMap(
                     route = r,
                     modifier = Modifier.fillMaxWidth().height(260.dp).clip(MaterialTheme.shapes.medium),
@@ -109,7 +110,7 @@ fun RouteSection(drive: Drive, snackbar: SnackbarHostState, onPlay: (clip: Int, 
                         onPlay(clip, ms)
                     },
                 )
-                Legend()
+                if (!r.isParked) Legend()
             }
         }
     }

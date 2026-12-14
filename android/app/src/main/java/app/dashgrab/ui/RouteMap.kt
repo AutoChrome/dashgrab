@@ -33,6 +33,9 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import kotlin.math.hypot
 
+/** Never zoom in further than street level when fitting a route. */
+private const val MAX_FIT_ZOOM = 16.0
+
 /** Seconds of driving per coloured piece of the route. */
 private const val PIECE = 5
 
@@ -87,6 +90,12 @@ fun RouteMap(route: Route, modifier: Modifier = Modifier, onPick: (TrackPoint) -
             map.setStyle(Style.Builder().fromUri(STYLE)) { style ->
                 val pts = route.points
                 if (pts.isEmpty()) return@setStyle
+                if (route.isParked || pts.size < 2) {
+                    // Parked the whole time: just show where.
+                    endDot(style, "parked", pts.first(), SLOW)
+                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat, pts[0].lon), MAX_FIT_ZOOM))
+                    return@setStyle
+                }
                 // Simplification drops lines shorter than its tolerance, which at
                 // whole-drive zoom is every short piece: so turn it off.
                 val exact = GeoJsonOptions().withTolerance(0f)
@@ -125,13 +134,10 @@ fun RouteMap(route: Route, modifier: Modifier = Modifier, onPick: (TrackPoint) -
                 endDot(style, "start", pts.first(), TOWN)
                 endDot(style, "end", pts.last(), MOTORWAY)
 
-                val update = if (pts.size >= 2) {
-                    val bounds = LatLngBounds.Builder().includes(pts.map { LatLng(it.lat, it.lon) }).build()
-                    CameraUpdateFactory.newLatLngBounds(bounds, 80)
-                } else {
-                    CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat, pts[0].lon), 15.0)
-                }
-                map.moveCamera(update)
+                val bounds = LatLngBounds.Builder().includes(pts.map { LatLng(it.lat, it.lon) }).build()
+                map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 80))
+                // A very short route would otherwise zoom in past street level.
+                if (map.cameraPosition.zoom > MAX_FIT_ZOOM) map.moveCamera(CameraUpdateFactory.zoomTo(MAX_FIT_ZOOM))
 
                 map.addOnMapClickListener { tap ->
                     val i = route.nearest(tap.latitude, tap.longitude, Double.MAX_VALUE) ?: return@addOnMapClickListener false

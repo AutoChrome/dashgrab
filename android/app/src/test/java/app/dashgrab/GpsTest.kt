@@ -138,4 +138,34 @@ class GpsTest {
         assertTrue(gpx.contains("<trkpt lat=\"51.500700\" lon=\"-0.124600\"><time>2026-12-14T12:00:00Z</time>"))
         assertNotNull(Regex("<trkpt").findAll(gpx).count().takeIf { it == 2 })
     }
+
+    private fun pt(sec: Long, dLatM: Double, dLonM: Double, mph: Float): TrackPoint {
+        val utc = java.time.Instant.parse("2026-12-14T12:00:00Z").plusSeconds(sec)
+        return TrackPoint(
+            utc, LocalDateTime.ofInstant(utc, java.time.ZoneOffset.UTC),
+            51.5007 + dLatM / 111_320.0, -0.1246 + dLonM / 69_400.0, mph, 0f,
+        )
+    }
+
+    @Test
+    fun parkedWobbleBecomesASinglePoint() {
+        // Like a real parked recording: an hour of points wandering a metre or two (real median was 1.4 m).
+        val rnd = java.util.Random(1)
+        val pts = (0L until 3600L).map { pt(it, rnd.nextGaussian() * 1.2, rnd.nextGaussian() * 1.2, 0f) } +
+            listOf(pt(3600, 5.0, 0.0, 0f))
+        val route = Route(Route.clean(pts))
+        assertTrue("kept ${route.points.size}", route.points.size <= 5)
+        assertTrue(route.isParked)
+        assertTrue(route.miles < 0.01)
+    }
+
+    @Test
+    fun dropsGlitchesButKeepsRealDriving() {
+        val pts = (0L until 60L).map { pt(it, it * 13.4, 0.0, 30f) }.toMutableList() // 30 mph north
+        pts[30] = pt(30, 30 * 13.4, 2_000.0, 30f) // a 2 km jump sideways for one second
+        val route = Route(Route.clean(pts))
+        assertEquals(59, route.points.size)
+        assertTrue(!route.isParked)
+        assertEquals(0.49, route.miles, 0.02) // 59 s at 30 mph
+    }
 }

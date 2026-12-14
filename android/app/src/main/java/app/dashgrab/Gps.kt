@@ -143,6 +143,12 @@ object Tar {
 
 /** A drive's route plus its numbers. */
 data class Route(val points: List<TrackPoint>) {
+    /** The car never really moved: a recording made while parked. */
+    val isParked: Boolean by lazy {
+        points.isNotEmpty() && maxMph < MOVING_MPH &&
+            points.all { Geo.miles(points[0].lat, points[0].lon, it.lat, it.lon) * METRES_PER_MILE <= PARKED_RADIUS_M }
+    }
+
     val miles: Double by lazy {
         points.zipWithNext().sumOf { (a, b) -> Geo.miles(a.lat, a.lon, b.lat, b.lon) }
     }
@@ -158,14 +164,46 @@ data class Route(val points: List<TrackPoint>) {
     }
 
     companion object {
-        /** Points for one drive, from all the GPS minutes that overlap it. */
+        const val METRES_PER_MILE = 1609.344
+        /** Below this the car is treated as standing still. */
+        const val MOVING_MPH = 3f
+        /** GPS wanders a few metres even when stationary; ignore moves smaller than this when stopped. */
+        const val MIN_STEP_M = 10.0
+        /** A jump implying more than this is a GPS glitch, not driving. */
+        const val MAX_PLAUSIBLE_MPH = 150.0
+        const val PARKED_RADIUS_M = 50.0
+
+        /** Points for one drive, from all the GPS minutes that overlap it, with GPS wobble removed. */
         fun forDrive(drive: Drive, all: List<TrackPoint>): Route = Route(
-            all.asSequence()
-                .filter { !it.camTime.isBefore(drive.start) && !it.camTime.isAfter(drive.end) }
-                .distinctBy { it.utc }
-                .sortedBy { it.utc }
-                .toList()
+            clean(
+                all.asSequence()
+                    .filter { !it.camTime.isBefore(drive.start) && !it.camTime.isAfter(drive.end) }
+                    .distinctBy { it.utc }
+                    .sortedBy { it.utc }
+                    .toList()
+            )
         )
+
+        /**
+         * Drops GPS wobble while stopped (small moves at walking pace or below)
+         * and glitches (jumps no car could make).
+         */
+        fun clean(points: List<TrackPoint>): List<TrackPoint> {
+            val out = mutableListOf<TrackPoint>()
+            for (p in points) {
+                val last = out.lastOrNull()
+                if (last == null) {
+                    out += p
+                    continue
+                }
+                val metres = Geo.miles(last.lat, last.lon, p.lat, p.lon) * METRES_PER_MILE
+                val secs = maxOf(1L, java.time.Duration.between(last.utc, p.utc).seconds)
+                if (metres / secs * 2.236936 > MAX_PLAUSIBLE_MPH) continue
+                if (p.mph < MOVING_MPH && metres < MIN_STEP_M) continue
+                out += p
+            }
+            return out
+        }
     }
 }
 
