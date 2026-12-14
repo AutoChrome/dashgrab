@@ -69,21 +69,6 @@ object Updater {
     private fun currentVersion(context: Context): String =
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
 
-    /**
-     * The process is pinned to the dash cam's Wi-Fi, which has no internet, so
-     * pick a network that does (home Wi-Fi or mobile data).
-     */
-    @Suppress("DEPRECATION")
-    private fun internet(context: Context): Network? {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        return cm.allNetworks.firstOrNull { n ->
-            cm.getNetworkCapabilities(n)?.let {
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            } == true
-        }
-    }
-
     private fun open(net: Network, url: String): HttpURLConnection =
         (net.openConnection(URL(url)) as HttpURLConnection).apply {
             connectTimeout = 15000
@@ -93,7 +78,7 @@ object Updater {
         }
 
     private fun check(context: Context) {
-        val net = internet(context) ?: return
+        val net = Net.internet() ?: return
         val json = open(net, LATEST).let { c ->
             try {
                 if (c.responseCode != 200) return

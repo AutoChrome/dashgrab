@@ -26,6 +26,8 @@ android {
         // GitHub Actions sets these from the commit count; local builds are "dev".
         versionCode = System.getenv("DASHGRAB_VERSION_CODE")?.toInt() ?: 1
         versionName = System.getenv("DASHGRAB_VERSION_NAME") ?: "0.0-dev"
+        // MapLibre ships native code for four CPU types; modern phones only need 64-bit ARM.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -76,6 +78,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
+    implementation("org.maplibre.gl:android-sdk:13.8.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in local unit tests; use the real one.

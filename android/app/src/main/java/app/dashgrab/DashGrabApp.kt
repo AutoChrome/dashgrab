@@ -6,6 +6,8 @@ class DashGrabApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Downloads.init(this)
+        GpsRepo.init(this)
+        Net.init(this)
         CamConnection.start(this)
     }
 }

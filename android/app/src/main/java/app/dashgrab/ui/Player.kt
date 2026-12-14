@@ -52,12 +52,13 @@ data class PlayItem(val label: String, val front: String?, val rear: String?) {
     fun file(cam: Cam): String? = if (cam == Cam.FRONT) front ?: rear else rear ?: front
 }
 
-data class Playlist(val title: String, val items: List<PlayItem>, val start: Int = 0)
+data class Playlist(val title: String, val items: List<PlayItem>, val start: Int = 0, val startMs: Long = 0)
 
-fun Drive.playlist(start: Int = 0) = Playlist(
+fun Drive.playlist(start: Int = 0, startMs: Long = 0) = Playlist(
     title = "${Fmt.day(this.start)}, ${Fmt.hm(this.start)} – ${Fmt.hm(end)}",
     items = segments.map { PlayItem(Fmt.hms(it.start), it.front?.name, it.rear?.name) },
     start = start,
+    startMs = startMs,
 )
 
 fun Event.playlist() = Playlist(
@@ -108,7 +109,7 @@ fun PlayerDialog(playlist: Playlist, onDismiss: () -> Unit) {
             player.release()
         }
     }
-    LaunchedEffect(Unit) { load(cam, playlist.start, 0) }
+    LaunchedEffect(Unit) { load(cam, playlist.start, playlist.startMs) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxWidth().background(Color.Black)) {

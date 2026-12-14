@@ -158,7 +158,7 @@ fun DriveDetail(
     onToggleCam: (Cam) -> Unit,
     onBack: () -> Unit,
     onQueue: (List<Clip>) -> Unit,
-    onPlay: (Int) -> Unit,
+    onPlay: (clip: Int, fromMs: Long) -> Unit,
 ) {
     var selected by remember(drive.id) { mutableStateOf(setOf<Int>()) }
     var anchor by remember(drive.id) { mutableStateOf<Int?>(null) }
@@ -203,6 +203,7 @@ fun DriveDetail(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             CamChips(cams, onToggleCam)
+            RouteSection(drive, snackbar, onPlay)
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { selected = drive.segments.indices.toSet() }) { Text("Select all") }
                 TextButton(onClick = { selected = emptySet(); anchor = null }) { Text("Clear") }
@@ -248,7 +249,7 @@ fun DriveDetail(
                                 }
                             }
                         }
-                        IconButton(onClick = { onPlay(i) }) {
+                        IconButton(onClick = { onPlay(i, 0L) }) {
                             Icon(Icons.Default.PlayArrow, contentDescription = "Play from here")
                         }
                     }

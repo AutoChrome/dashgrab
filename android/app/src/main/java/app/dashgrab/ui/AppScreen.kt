@@ -122,7 +122,7 @@ fun AppScreen(vm: AppViewModel) {
             onToggleCam = vm::toggleCam,
             onBack = { openDriveId = null },
             onQueue = { getting = it },
-            onPlay = { playlist = openDrive.playlist(it) },
+            onPlay = { clip, ms -> playlist = openDrive.playlist(clip, ms) },
         )
         return
     }

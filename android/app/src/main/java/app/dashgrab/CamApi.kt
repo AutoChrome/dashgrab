@@ -54,6 +54,9 @@ object CamApi {
         return Parse.events(cmd(c))
     }
 
+    /** The per-minute GPS files (.gpx) and 8-minute archives (.git) on the card. */
+    suspend fun gpsFiles(): List<GpsFile> = Parse.gpsFiles(cmd("API_GpsFileListReq"))
+
     private val thumbs = LruCache<String, Bitmap>(40)
 
     suspend fun thumbnail(name: String): Bitmap? {
@@ -94,6 +97,11 @@ object Parse {
             val f = arr.getJSONObject(it)
             Names.parseLoop(f.getString("name"), f.optLong("size"))
         }
+    }
+
+    fun gpsFiles(raw: String): List<GpsFile> {
+        val arr = data(raw)?.optJSONArray("file") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { GpsFile.parse(arr.getJSONObject(it).optString("name")) }
     }
 
     fun events(raw: String): List<EventClip> {
